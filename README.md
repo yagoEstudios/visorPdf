@@ -12,6 +12,8 @@ irm https://raw.githubusercontent.com/yagoEstudios/visorPdf/main/install.ps1 | i
 
 Needs 64-bit Windows 10 or 11. It installs for your user only, without administrator rights. Run the same command again to update.
 
+At the end it asks whether you want visorPdf as your default PDF viewer. If you answer `y`, it opens the Windows settings page where you confirm it.
+
 You can also download `visorPdf-setup.exe` from [Releases](https://github.com/yagoEstudios/visorPdf/releases/latest). The program is not signed, so Windows may show a "Windows protected your PC" warning: choose **More info**, then **Run anyway**.
 
 To uninstall it, go to Settings > Apps.

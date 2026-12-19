@@ -30,5 +30,21 @@
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
     }
     Write-Host 'Done. visorPdf is in the Start menu.'
-    Write-Host 'To make it the default PDF viewer: Settings > Apps > Default apps.'
+
+    # Windows only lets the user change the default app, so this opens the right settings page.
+    $answer = ''
+    try { $answer = Read-Host 'Make visorPdf the default PDF viewer? (y/n)' } catch { }
+    if ($answer -match '^\s*y(es)?\s*$') {
+        if ([Environment]::OSVersion.Version.Build -ge 22000) {
+            Write-Host 'In the window that opens, click "Set default", or choose visorPdf for .pdf.'
+            Start-Process 'ms-settings:defaultapps?registeredAppUser=visorPdf'
+        }
+        else {
+            Write-Host 'In the window that opens: "Set defaults by app" > visorPdf > Manage > .pdf'
+            Start-Process 'ms-settings:defaultapps'
+        }
+    }
+    else {
+        Write-Host 'You can do it later in Settings > Apps > Default apps.'
+    }
 }
