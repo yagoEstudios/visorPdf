@@ -42,6 +42,7 @@ Name: "escritorio"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#Bin}\visorpdf.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\vendor\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\vendor\pdfium-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\vendor\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 

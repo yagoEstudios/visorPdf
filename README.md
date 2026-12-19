@@ -81,6 +81,8 @@ You need Rust, the Visual Studio C++ build tools and the Windows SDK.
 
 The program is created in `target\release`. The installer is built from `installer\visorpdf.iss` with Inno Setup 6.
 
-## Third-party software
+## License
+
+visorPdf is released under the [MIT license](LICENSE).
 
 PDFium comes from [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries). Its licenses are in `vendor\licenses`.
