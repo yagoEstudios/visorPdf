@@ -1,0 +1,37 @@
+[package]
+name = "visorpdf"
+version = "0.2.1"
+edition = "2021"
+
+[dependencies]
+eframe = "0.31"
+libloading = "0.8"
+rfd = "0.15"
+raw-window-handle = "0.6"
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[dependencies.windows-sys]
+version = "0.59"
+features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_IO", "Win32_Security", "Win32_UI_WindowsAndMessaging"]
+
+[build-dependencies]
+winresource = "0.1"
+
+[features]
+# Solo para pruebas: reproduce un guion de teclado/raton y hace capturas.
+uitest = ["dep:image"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# cargo run: compilar rapido para probar
+[profile.dev]
+opt-level = 1
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 2
