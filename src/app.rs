@@ -273,24 +273,52 @@ fn icon_resp(ui: &mut Ui, c: Pos2, g: &str, tip: &str, on: bool, active: bool) -
     if active && !["\u{E8B9}", "\u{E8FD}"].contains(&g) { p.circle_filled(c, 17.0, theme::active()); }
     else if on && resp.hovered() { p.circle_filled(c, 17.0, theme::hover(24)); }
     paint_glyph(p, c, g, if !on { theme::dim() } else if active { theme::accent() } else { theme::fg() });
-    resp.on_hover_text(tip)
+    resp.on_hover_text(shortcut(tip))
 }
+
+/// Texto, negrita, texto sobre la pagina (como Helvetica) e iconos.
+#[cfg(windows)]
+fn system_fonts() -> [Option<egui::FontData>; 4] {
+    let dir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| "C:/Windows".into()).join("Fonts");
+    [&["segoeui.ttf"][..], &["segoeuib.ttf"], &["arial.ttf"], &["segmdl2.ttf", "SegoeIcons.ttf"]]
+        .map(|l| l.iter().find_map(|x| std::fs::read(dir.join(x)).ok()).map(egui::FontData::from_owned))
+}
+#[cfg(not(windows))]
+fn system_fonts() -> [Option<egui::FontData>; 4] {
+    let read = |file: &str, index: u32| std::fs::read(file).ok().map(|b| egui::FontData { index, ..egui::FontData::from_owned(b) });
+    #[cfg(target_os = "macos")]
+    let [a, b, c] = [("HelveticaNeue.ttc", 0), ("HelveticaNeue.ttc", 1), ("Helvetica.ttc", 0)].map(|(f, i)| read(&format!("/System/Library/Fonts/{f}"), i));
+    #[cfg(not(target_os = "macos"))]
+    let [a, b, c] = ["sans-serif", "sans-serif:bold", "Arial"].map(|q| {
+        let o = std::process::Command::new("fc-match").args(["-f", "%{file}\n%{index}", q]).output().ok()?;
+        let s = String::from_utf8(o.stdout).ok()?;
+        let (file, index) = s.split_once('\n')?;
+        // egui no admite otros formatos.
+        if ![".ttf", ".otf", ".ttc"].iter().any(|e| file.ends_with(e)) { return None; }
+        read(file, index.parse::<u32>().unwrap_or(0) & 0xffff)
+    });
+    // Iconos de Fluent UI con los codigos de Segoe MDL2.
+    [a, b, c, Some(egui::FontData::from_static(include_bytes!("../assets/iconos.ttf")))]
+}
+
+/// Atajo tal como se escribe en cada sistema.
+fn shortcut(s: &str) -> String { if cfg!(target_os = "macos") { s.replace("Ctrl", "Cmd") } else { s.into() } }
 
 fn setup(ctx: &egui::Context) {
     let mut f = egui::FontDefinitions::default();
-    let dir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| "C:/Windows".into()).join("Fonts");
-    let mut add = |name: &str, files: &[&str], fam: FontFamily| {
+    let mut add = |name: &str, font: Option<egui::FontData>, fam: FontFamily| {
         let base = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
         let list = f.families.entry(fam).or_insert(base);
-        if let Some(b) = files.iter().find_map(|x| std::fs::read(dir.join(x)).ok()) {
-            f.font_data.insert(name.into(), Arc::new(egui::FontData::from_owned(b)));
+        if let Some(b) = font {
+            f.font_data.insert(name.into(), Arc::new(b));
             list.insert(0, name.into());
         }
     };
-    add("segoe", &["segoeui.ttf"], FontFamily::Proportional);
-    add("segoeb", &["segoeuib.ttf"], FontFamily::Name("bold".into()));
-    add("arial", &["arial.ttf"], FontFamily::Name("page".into()));
-    add("mdl2", &["segmdl2.ttf", "SegoeIcons.ttf"], FontFamily::Name("icons".into()));
+    let [ui, bold, page, icons] = system_fonts();
+    add("ui", ui, FontFamily::Proportional);
+    add("bold", bold, FontFamily::Name("bold".into()));
+    add("page", page, FontFamily::Name("page".into()));
+    add("icons", icons, FontFamily::Name("icons".into()));
     ctx.set_fonts(f);
     ctx.set_theme(egui::Theme::Dark);
     ctx.options_mut(|o| {
@@ -320,6 +348,7 @@ impl App {
         setup(&cc.egui_ctx);
         let hwnd = match cc.window_handle().map(|h| h.as_raw()) { Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(), _ => 0 };
         let _ = crate::single::CTX.set(cc.egui_ctx.clone());
+        #[cfg(windows)]
         crate::single::HWND_MAIN.store(hwnd, std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = channel();
         App {
@@ -824,7 +853,7 @@ impl App {
                 Event::Paste(t) if !typing && !t.trim().is_empty() => self.paste(t, ctx),
                 // Dejar pulsada una tecla que alterna algo no debe hacerlo parpadear.
                 Event::Key { key: Key::D | Key::S | Key::F | Key::F11 | Key::F5, pressed: true, repeat: true, .. } => {}
-                Event::Key { key, pressed: true, modifiers: m, .. } => self.key(key, m.ctrl && !m.alt, m.shift, m.alt && !m.ctrl, typing, ctx),
+                Event::Key { key, pressed: true, modifiers: m, .. } => self.key(key, (m.ctrl || m.command) && !m.alt, m.shift, m.alt && !m.ctrl && !m.command, typing, ctx),
                 _ => {}
             }
         }
@@ -1080,7 +1109,7 @@ impl App {
                 if resp.hovered() { ui.painter().rect_filled(r, 4.0, theme::hover(20)); }
                 if *on { ui.painter().text(pos2(r.left() + 14.0, r.center().y), Align2::CENTER_CENTER, "\u{E73E}", mdl(12.0), theme::fg()); }
                 ui.painter().text(pos2(r.left() + 30.0, r.center().y), Align2::LEFT_CENTER, *s, ui_font(14.0), theme::fg());
-                ui.painter().text(pos2(r.right() - 8.0, r.center().y), Align2::RIGHT_CENTER, *k, ui_font(12.0), theme::dim());
+                ui.painter().text(pos2(r.right() - 8.0, r.center().y), Align2::RIGHT_CENTER, shortcut(k), ui_font(12.0), theme::dim());
                 if resp.clicked() { pick = i + 1; }
             }
         });
@@ -1230,7 +1259,7 @@ impl App {
 
         // Rueda: desplazar; Ctrl+rueda: zoom hacia el cursor.
         if resp.contains_pointer() && self.dialog.is_none() {
-            let (zd, sd, hover, notch) = ctx.input(|i| (i.zoom_delta(), i.smooth_scroll_delta, i.pointer.hover_pos(), i.events.iter().find_map(|e| match e { Event::MouseWheel { delta, modifiers, .. } if !modifiers.ctrl && delta.y != 0.0 => Some(delta.y), _ => None })));
+            let (zd, sd, hover, notch) = ctx.input(|i| (i.zoom_delta(), i.smooth_scroll_delta, i.pointer.hover_pos(), i.events.iter().find_map(|e| match e { Event::MouseWheel { delta, modifiers, .. } if !modifiers.ctrl && !modifiers.command && delta.y != 0.0 => Some(delta.y), _ => None })));
             let l = v.layout(vp.size(), present);
             let end = (l.content.y - vp.height()).max(0.0);
             // Presentando, la rueda pasa pagina; ampliada, solo al llegar al borde.
@@ -1393,7 +1422,7 @@ impl App {
         let c = self.vp.center();
         if !self.tabs.is_empty() { ui.painter().text(c, Align2::CENTER_CENTER, "Opening…", ui_font(16.0), theme::dim()); return; }
         ui.painter().text(c - vec2(0.0, 40.0), Align2::CENTER_CENTER, "Drop one or more PDFs here", ui_font(20.0), theme::fg());
-        if ui.put(Rect::from_center_size(c + vec2(0.0, 12.0), vec2(180.0, 36.0)), egui::Button::new("Open… (Ctrl+O)")).clicked() { self.pick_open(ctx); }
+        if ui.put(Rect::from_center_size(c + vec2(0.0, 12.0), vec2(180.0, 36.0)), egui::Button::new(shortcut("Open… (Ctrl+O)"))).clicked() { self.pick_open(ctx); }
     }
 
     fn edit_ui(&mut self, ui: &mut Ui, l: &Layout, to_screen: &dyn Fn(&Rect) -> Rect) {
@@ -1805,6 +1834,8 @@ impl eframe::App for App {
                 self.quit_step();
             }
         }
+        #[cfg(target_os = "macos")]
+        crate::mac::DIRTY.store((0..self.tabs.len()).any(|i| self.tab_view(i).is_some_and(|v| v.dirty || v.edit.is_some())), std::sync::atomic::Ordering::Relaxed);
         self.incoming.extend(self.outside.try_iter());
         self.incoming.extend(ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect::<Vec<_>>()));
         if self.dialog.is_none() && !self.incoming.is_empty() { let p = std::mem::take(&mut self.incoming); self.open_all(p); }

@@ -2088,6 +2088,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags 2.13.2",
+ "block2 0.6.2",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]
@@ -3246,9 +3248,15 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "visorpdf"
 version = "0.2.1"
 dependencies = [
+ "ashpd",
+ "block2 0.6.2",
+ "dispatch2",
  "eframe",
  "image",
  "libloading",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "pollster",
  "raw-window-handle",
  "rfd",
  "windows-sys 0.59.0",

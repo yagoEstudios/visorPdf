@@ -14,6 +14,13 @@ const INK: c_int = 15;
 const HIDDEN: c_int = 2;
 const PRINT: c_int = 4;
 
+#[cfg(windows)]
+const LIB: &str = "pdfium.dll";
+#[cfg(target_os = "macos")]
+const LIB: &str = "libpdfium.dylib";
+#[cfg(not(any(windows, target_os = "macos")))]
+const LIB: &str = "libpdfium.so";
+
 pub fn api() -> Result<&'static Api, String> {
     struct S(Result<Api, String>);
     // pdfium solo se usa desde el hilo del motor (o serializado en los tests).
@@ -23,12 +30,12 @@ pub fn api() -> Result<&'static Api, String> {
     API.get_or_init(|| {
         let load = || {
             let dll = if cfg!(test) {
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/pdfium.dll")
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor").join(LIB)
             } else {
-                std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("pdfium.dll")
+                std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(LIB)
             };
             let a = Api::load(&dll)
-                .map_err(|e| format!("Could not load pdfium.dll (it must be next to the .exe): {e}"))?;
+                .map_err(|e| format!("Could not load {LIB} (it must be next to the program): {e}"))?;
             let c = Config { version: 2, paths: null_mut(), isolate: null_mut(), slot: 0, platform: null_mut(), renderer: 0, extra: [0; 4] };
             unsafe { (a.FPDF_InitLibraryWithConfig)(&c) };
             Ok(a)
@@ -623,9 +630,10 @@ impl Doc {
         p
     }
 
-    fn bytes(&self) -> Result<Vec<u8>, String> {
+    fn bytes(&self) -> Result<Vec<u8>, String> { self.bytes_as(0) }
+    fn bytes_as(&self, flags: c_ulong) -> Result<Vec<u8>, String> {
         let mut w = FileWrite { version: 1, write: write_block, out: vec![] };
-        let ok = unsafe { (self.a.FPDF_SaveAsCopy)(self.h, &mut w, 0) };
+        let ok = unsafe { (self.a.FPDF_SaveAsCopy)(self.h, &mut w, flags) };
         if ok == 0 || w.out.is_empty() { return Err("PDFium could not generate the file".into()); }
         Ok(w.out)
     }
@@ -652,6 +660,29 @@ impl Doc {
         copy.bytes()
     }
 
+    /// PDF para el dialogo de impresion del sistema: sin contraseña y, si no se
+    /// quieren, sin anotaciones (salvo los campos de formulario).
+    #[cfg(any(not(windows), test))]
+    pub fn print_bytes(&self, annots: bool) -> Result<Vec<u8>, String> {
+        const WIDGET: c_int = 20;
+        const REMOVE_SECURITY: c_ulong = 3;
+        let pw = self.password.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let mut copy = Doc::open(self.to_bytes()?, pw.as_deref()).map_err(|_| "the document could not be prepared".to_string())?;
+        for p in 0..if annots { 0 } else { copy.sizes.len() } {
+            let (pg, _) = copy.page(p)?;
+            unsafe {
+                for i in (0..(self.a.FPDFPage_GetAnnotCount)(pg)).rev() {
+                    let an = (self.a.FPDFPage_GetAnnot)(pg, i);
+                    if an.is_null() { continue; }
+                    let kind = (self.a.FPDFAnnot_GetSubtype)(an);
+                    (self.a.FPDFPage_CloseAnnot)(an);
+                    if kind != WIDGET { (self.a.FPDFPage_RemoveAnnot)(pg, i); }
+                }
+            }
+        }
+        copy.bytes_as(REMOVE_SECURITY)
+    }
+
     pub fn save(&mut self, path: &Path) -> Result<(), String> {
         let bytes = self.to_bytes()?;
         replace_file(path, &bytes)?;
@@ -671,10 +702,15 @@ fn unique() -> String {
 /// medias nunca deja el PDF a medio escribir.
 fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
-    use std::os::windows::ffi::OsStrExt;
+    // Un enlace simbolico debe seguir siendolo: se sustituye el archivo al que apunta.
+    #[cfg(not(windows))]
+    let real = std::fs::canonicalize(path);
+    #[cfg(not(windows))]
+    let path = real.as_deref().unwrap_or(path);
     let name = path.file_name().ok_or("invalid path")?.to_string_lossy().into_owned();
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    let w = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    #[cfg(windows)]
+    let w = |p: &Path| std::os::windows::ffi::OsStrExt::encode_wide(p.as_os_str()).chain([0]).collect::<Vec<u16>>();
     let res = (|| {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;
@@ -684,15 +720,23 @@ fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
         if std::fs::metadata(path)?.permissions().readonly() {
             return Err(std::io::Error::other("the file is read-only"));
         }
-        let ok = unsafe { windows_sys::Win32::Storage::FileSystem::ReplaceFileW(w(path).as_ptr(), w(&tmp).as_ptr(), null(), 0, null(), null()) };
-        if ok == 0 { return Err(std::io::Error::last_os_error()); }
-        Ok(())
+        #[cfg(windows)]
+        {
+            let ok = unsafe { windows_sys::Win32::Storage::FileSystem::ReplaceFileW(w(path).as_ptr(), w(&tmp).as_ptr(), null(), 0, null(), null()) };
+            if ok == 0 { return Err(std::io::Error::last_os_error()); }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            std::fs::set_permissions(&tmp, std::fs::metadata(path)?.permissions())?;
+            std::fs::rename(&tmp, path)
+        }
     })();
     res.map_err(|e: std::io::Error| {
         let _ = std::fs::remove_file(&tmp);
         match e.raw_os_error() {
-            Some(32) | Some(1175) => "another program has the file open and is locking it".into(),
-            Some(5) => "no permission to write to that file".into(),
+            Some(32) | Some(1175) if cfg!(windows) => "another program has the file open and is locking it".into(),
+            _ if e.kind() == std::io::ErrorKind::PermissionDenied => "no permission to write to that file".into(),
             _ => e.to_string(),
         }
     })
@@ -818,7 +862,29 @@ mod tests {
             assert!(locked(&saved, None), "{name}: al guardar ha perdido la contraseña");
             let mut e = Doc::open(saved, Some("clavé ñ")).unwrap_or_else(|e| panic!("{name} guardado: {e:?}"));
             assert!(count(&mut e, yellow) > 500 && e.page_text(1).text(0, 100).contains("hola mundo"), "{name}");
+            // Al imprimir va sin contraseña, con las marcas o sin ellas.
+            for annots in [true, false] {
+                let mut p = Doc::open(d.print_bytes(annots).unwrap(), None).unwrap_or_else(|e| panic!("{name} imprimir: {e:?}"));
+                assert!((count(&mut p, yellow) > 500) == annots && p.page_text(1).text(0, 100).contains("hola mundo"), "{name} {annots}");
+            }
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// Guardar a traves de un enlace lo conserva, y tambien los permisos.
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_links_and_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("visorpdf-link-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (real, link) = (dir.join("a.pdf"), dir.join("b.pdf"));
+        std::fs::write(&real, b"viejo").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        replace_file(&link, b"nuevo").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(&real).unwrap(), b"nuevo");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o640);
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]

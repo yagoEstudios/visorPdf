@@ -48,6 +48,7 @@ pub enum Reply {
     SaveConflict,
     SaveFailed(String),
     Error(String),
+    #[cfg_attr(not(windows), allow(dead_code))]
     Info(String),
 }
 
@@ -235,6 +236,21 @@ impl Worker {
                     Err(e) => self.reply(Reply::SaveFailed(format!("Could not save: {e}"))),
                 }
             }
+            #[cfg(not(windows))]
+            Cmd::Print(job) => if let Some(d) = &self.doc {
+                // El dialogo sale en otro hilo para no parar el visor.
+                match d.print_bytes(job.annots) {
+                    Ok(pdf) => {
+                        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                        std::thread::spawn(move || if let Err(e) = crate::print::run(pdf, job) {
+                            let _ = tx.send(Reply::Error(format!("Could not print: {e}")));
+                            ctx.request_repaint();
+                        });
+                    }
+                    Err(e) => self.reply(Reply::Error(format!("Could not print: {e}"))),
+                }
+            },
+            #[cfg(windows)]
             Cmd::Print(job) => if let Some(d) = self.doc.as_mut() {
                 let r = crate::print::run(d, job);
                 self.reply(match r {

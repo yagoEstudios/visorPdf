@@ -1,8 +1,10 @@
 # visorPdf
 
-A small, fast PDF viewer for Windows. Written in Rust on top of PDFium, the PDF engine used by Chromium.
+A small, fast PDF viewer for Windows, Linux and macOS. Written in Rust on top of PDFium, the PDF engine used by Chromium.
 
 ## Install
+
+### Windows
 
 Open PowerShell, paste this and press Enter:
 
@@ -18,6 +20,24 @@ You can also download `visorPdf-setup.exe` from [Releases](https://github.com/ya
 
 To uninstall it, go to Settings > Apps.
 
+### Linux and macOS
+
+Open a terminal, paste this and press Enter:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/yagoEstudios/visorPdf/main/install.sh | sh
+```
+
+Needs macOS 11 or newer (Apple Silicon or Intel), or a Linux desktop with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36...) on x86-64 or ARM64. It installs for your user only, without administrator rights: in `~/Applications` on macOS, in `~/.local` on Linux. Run the same command again to update.
+
+The macOS app is not signed by Apple. Installed with the command it opens normally; if you download it from Releases with a browser, macOS blocks it until you allow it in Settings > Privacy & Security.
+
+To uninstall it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/yagoEstudios/visorPdf/main/install.sh | sh -s -- --uninstall
+```
+
 ## Features
 
 - Tabs, thumbnails, outline, links, two-page view and full screen
@@ -31,6 +51,8 @@ To uninstall it, go to Settings > Apps.
 Forms are displayed but cannot be filled in.
 
 ## Shortcuts
+
+On macOS, use Cmd instead of Ctrl (except Ctrl+Tab).
 
 ### View
 
@@ -77,14 +99,21 @@ Forms are displayed but cannot be filled in.
 
 ## Build
 
-You need Rust, the Visual Studio C++ build tools and the Windows SDK.
+On Windows you need Rust, the Visual Studio C++ build tools and the Windows SDK.
 
     cargo build --release
 
 The program is created in `target\release`. The installer is built from `installer\visorpdf.iss` with Inno Setup 6.
 
+On Linux and macOS you need Rust:
+
+    sh vendor/get-pdfium.sh
+    cargo build --release
+
+`installer/package.sh` creates the package in `dist`.
+
 ## License
 
 visorPdf is released under the [MIT license](LICENSE).
 
-PDFium comes from [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries). Its licenses are in `vendor\licenses`.
+PDFium comes from [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries). Its licenses are in `vendor\licenses`. The icons on Linux and macOS come from [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) (MIT).

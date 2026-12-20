@@ -89,7 +89,11 @@ pub fn from_hex(s: &str) -> Option<Color32> {
 pub fn hex_id() -> Id { Id::new("hex_field") }
 
 pub fn config_file(name: &str) -> Option<PathBuf> {
-    std::env::var_os("VISOR_CONFIG").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("APPDATA")?).join("visorPdf")))
+    let var = |v: &str| std::env::var_os(v).filter(|s| !s.is_empty()).map(PathBuf::from);
+    let base = || if cfg!(windows) { var("APPDATA") }
+        else if cfg!(target_os = "macos") { Some(var("HOME")?.join("Library/Application Support")) }
+        else { var("XDG_CONFIG_HOME").or_else(|| Some(var("HOME")?.join(".config"))) };
+    var("VISOR_CONFIG").or_else(|| Some(base()?.join("visorPdf")))
         .map(|d| d.join(name))
 }
 

@@ -50,6 +50,7 @@ impl Script {
             "shot" => ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::new(a[1..].join(" ")))),
             "max" => ctx.send_viewport_cmd(ViewportCommand::Maximized(true)),
             // Tamaño real de la ventana frente al que usa egui.
+            #[cfg(windows)]
             "rect" => {
                 let mut r = unsafe { std::mem::zeroed() };
                 let w = crate::single::HWND_MAIN.load(std::sync::atomic::Ordering::Relaxed);

@@ -11,7 +11,17 @@ rfd = "0.15"
 raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
-[dependencies.windows-sys]
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
+pollster = "0.4"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+
+[target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.59"
 features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_IO", "Win32_Security", "Win32_UI_WindowsAndMessaging"]
 

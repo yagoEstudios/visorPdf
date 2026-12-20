@@ -1,0 +1,53 @@
+# Compila y prueba en Linux y macOS. Al publicar una release, le añade los paquetes.
+name: linux-mac
+on:
+  push:
+    branches: [main, linux-mac]
+  workflow_dispatch:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      VISORPDF_URL: file://${{ github.workspace }}/dist
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb imagemagick libgl1-mesa-dri libegl1 libgl1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 fontconfig fonts-dejavu-core fonts-liberation desktop-file-utils xdg-utils
+      - run: sh vendor/get-pdfium.sh
+      - run: cargo test --release --locked
+      - run: sh installer/package.sh
+      - name: Instalar y abrir
+        run: sh installer/smoke.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            dist/*.tar.gz*
+            dist/shots
+  release:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - run: gh release upload "$TAG" $(find dist -name 'visorPdf-*.tar.gz*') --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
