@@ -57,6 +57,18 @@ set -x
 wait $p
 test -s "$shots/completa.png"
 
+# Lo mismo en Wayland, sin X11 al que recurrir.
+if [ "$(uname -s)" = Linux ]; then
+    weston --backend=headless-backend.so --socket=wl-visor --width=1400 --height=1000 --idle-time=0 & w=$!
+    sleep 3
+    sed -e '/^key P/,$d' -e "s#$shots/#$shots/wayland-#" dist/guion > dist/guion-wl
+    echo quit >> dist/guion-wl
+    env -u DISPLAY WAYLAND_DISPLAY=wl-visor WAYLAND_DEBUG=1 VISOR_PIPE=guion VISOR_SCRIPT=dist/guion-wl timeout 40 target/release/visorpdf "$pdf" 2> dist/shots/wayland.log || { tail -40 dist/shots/wayland.log; exit 1; }
+    grep -m3 -E 'xdg_toplevel|set_app_id' dist/shots/wayland.log
+    kill $w
+    test -s "$shots/wayland-completa.png"
+fi
+
 # Instalacion real, dos veces (la segunda actualiza).
 sh install.sh
 sh install.sh
