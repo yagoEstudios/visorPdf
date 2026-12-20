@@ -87,7 +87,7 @@ EOF
 
     # The script itself comes through standard input, so the answer is read from the terminal.
     answer=
-    if { : < /dev/tty; } 2>/dev/null; then
+    if (: < /dev/tty) 2>/dev/null; then
         printf 'Make visorPdf the default PDF viewer? (y/n) ' > /dev/tty
         read -r answer < /dev/tty || true
     fi

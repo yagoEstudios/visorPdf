@@ -30,13 +30,15 @@ quit
 EOF
 if [ "$(uname -s)" = Linux ]; then
     Xvfb :77 -screen 0 1400x1000x24 & x=$!
-    export DISPLAY=:77
+    export DISPLAY=:77 XDG_CURRENT_DESKTOP=GNOME
+    bus="dbus-run-session --"
     sleep 2
     screen() { import -window root "$1" || true; }
 else
+    bus=
     screen() { screencapture -x "$1" || true; }
 fi
-VISOR_PIPE=guion VISOR_SCRIPT=dist/guion target/release/visorpdf "$pdf" & p=$!
+VISOR_PIPE=guion VISOR_SCRIPT=dist/guion $bus target/release/visorpdf "$pdf" & p=$!
 set +x
 i=0
 while kill -0 $p 2>/dev/null; do
