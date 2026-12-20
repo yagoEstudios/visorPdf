@@ -20,14 +20,38 @@ key F11
 wait 2500
 shot $shots/completa.png
 wait 1000
+key F11
+wait 1500
+key P ctrl
+wait 5000
+shot $shots/imprimir.png
+wait 3000
 quit
 EOF
-run=
-if [ "$(uname -s)" = Linux ]; then run='xvfb-run -a -s "-screen 0 1400x1000x24"'; fi
-(VISOR_PIPE=guion VISOR_SCRIPT=dist/guion eval "$run target/release/visorpdf \"\$pdf\"") &
-p=$!
+if [ "$(uname -s)" = Linux ]; then
+    Xvfb :77 -screen 0 1400x1000x24 & x=$!
+    export DISPLAY=:77
+    sleep 2
+    screen() { import -window root "$1" || true; }
+else
+    screen() { screencapture -x "$1" || true; }
+fi
+VISOR_PIPE=guion VISOR_SCRIPT=dist/guion target/release/visorpdf "$pdf" & p=$!
+set +x
 i=0
-while kill -0 $p 2>/dev/null; do i=$((i + 1)); [ $i -lt 60 ] || { kill $p; echo 'el guion no termina'; exit 1; }; sleep 1; done
+while kill -0 $p 2>/dev/null; do
+    i=$((i + 1))
+    if [ $i = 13 ] || [ $i = 16 ]; then screen "$shots/dialogo$i.png"; fi
+    if [ $i -ge 40 ]; then
+        echo 'el guion no termina'
+        screen "$shots/colgado.png"
+        if command -v gdb >/dev/null; then sudo gdb -p $p -batch -ex 'thread apply all bt 25' 2>&1 | grep -v '^\[New' | tail -150; fi
+        kill $p
+        exit 1
+    fi
+    sleep 1
+done
+set -x
 wait $p
 test -s "$shots/completa.png"
 
@@ -36,9 +60,6 @@ sh install.sh
 sh install.sh
 if [ "$(uname -s)" = Linux ]; then
     desktop-file-validate ~/.local/share/applications/visorpdf.desktop
-    Xvfb :77 -screen 0 1400x1000x24 & x=$!
-    export DISPLAY=:77
-    sleep 2
     ~/.local/bin/visorpdf & a=$!
     sleep 4
     # Una segunda llamada entrega el PDF a la primera ventana y sale.
