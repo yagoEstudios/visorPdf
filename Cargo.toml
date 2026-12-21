@@ -1,6 +1,6 @@
 [package]
 name = "visorpdf"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 license = "MIT"
 
@@ -20,10 +20,11 @@ block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-foundation = "0.3"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSCursor", "NSGraphics", "NSImage", "NSImageRep"] }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.59"
-features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_IO", "Win32_Security", "Win32_UI_WindowsAndMessaging"]
+features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_IO", "Win32_Security", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"]
 
 [build-dependencies]
 winresource = "0.1"

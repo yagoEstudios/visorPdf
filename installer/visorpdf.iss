@@ -1,7 +1,7 @@
 ; visorPdf installer (Inno Setup 6). Per user, no administrator rights.
 ; First: cargo build --release. Output: dist\visorPdf-setup.exe
 ; Silent install: visorPdf-setup.exe /VERYSILENT /NORESTART
-#define Version "0.3.0"
+#define Version "0.3.1"
 #ifndef Bin
   #define Bin "..\target\release"
 #endif

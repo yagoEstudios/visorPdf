@@ -1,5 +1,6 @@
 //! Interfaz, calcada del visor de PDF de Chromium.
 use crate::doc::{Erase, Mark, OutlineItem, PageText, Stroke as InkStroke, Target, TextBox};
+use crate::cursor::{self, Cursors, Light};
 use crate::marks::{self, Marks};
 use crate::theme::{self, Themes};
 use crate::engine::{Cmd, Engine, Kind, Opened, Reply, Want};
@@ -44,7 +45,7 @@ const AUTO_DEAD: f32 = 15.0;
 /// Velocidad (puntos por segundo) segun la distancia: la curva de Chromium.
 fn auto_speed(d: f32) -> f32 { if d.abs() < AUTO_DEAD { 0.0 } else { d.signum() * d.abs().powf(2.2) * 0.008 } }
 
-struct Tex { h: TextureHandle, full: [i32; 2], region: [i32; 4], rot: u8, annots: bool, version: u64 }
+struct Tex { h: TextureHandle, full: [i32; 2], region: [i32; 4], rot: u8, annots: bool, version: u64, light: Option<Light> }
 
 enum Shown { Mark(Vec<Rect>, Mark), Ink(Vec<Pos2>, f32, Color32), Text(Pos2, String, f32, Color32) }
 /// Edicion ya enviada al motor, dibujada aqui hasta que llega la pagina nueva.
@@ -120,6 +121,10 @@ pub struct App {
     pen: f32,
     themes: Themes,
     marks: Marks,
+    cursors: Cursors,
+    /// Lo que hay bajo el raton es claro.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    on_light: bool,
     font: f32,
     /// Barra de arriba oculta con la D; `peek`: asomada al acercar el raton al borde.
     bar_hidden: bool,
@@ -350,10 +355,12 @@ impl App {
         let _ = crate::single::CTX.set(cc.egui_ctx.clone());
         #[cfg(windows)]
         crate::single::HWND_MAIN.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(any(windows, target_os = "macos"))]
+        cursor::install(hwnd);
         let (tx, rx) = channel();
         App {
             ctx: cc.egui_ctx.clone(), eng: Engine::new(cc.egui_ctx.clone()), view: None, tabs: vec![], active: 0, next_id: 1, incoming: paths, outside, closed: vec![], failed: None, run: None, tool: Tool::None, drag: None, auto: None, press: Pos2::ZERO, eraser: false,
-            color: COLORS[1], pen: 2.0, themes: Themes::load(&cc.egui_ctx), marks: Marks::load(), font: 14.0, bar_hidden: false, peek: false, sidebar: true, outline_tab: false, present: false, vp: Rect::ZERO, blockers: vec![],
+            color: COLORS[1], pen: 2.0, themes: Themes::load(&cc.egui_ctx), marks: Marks::load(), cursors: Cursors::load(), on_light: true, font: 14.0, bar_hidden: false, peek: false, sidebar: true, outline_tab: false, present: false, vp: Rect::ZERO, blockers: vec![],
             zoomed_at: Instant::now(), thumb_page: usize::MAX, page_field: String::new(), zoom_field: String::new(), dialog: None, after: None,
             quit: false, toast: None, external: false, tx, rx, hwnd, win_title: String::new(),
             #[cfg(feature = "uitest")]
@@ -625,8 +632,9 @@ impl App {
         match r {
             Reply::Image { want: Want::Image { kind, page, full, region, rot, annots, version }, img } => {
                 if page >= v.sizes.len() { return; }
+                let light = (kind == Kind::Full).then(|| Light::new(&img));
                 let h = ctx.load_texture("p", img, TextureOptions::LINEAR);
-                let t = Tex { h, full, region, rot, annots, version };
+                let t = Tex { h, full, region, rot, annots, version, light };
                 match kind { Kind::Full => v.full.insert(page, t), Kind::Patch => v.patch.insert(page, t), Kind::Thumb => v.thumbs.insert(page, t) };
                 if kind == Kind::Full { v.pending.retain(|p| p.page != page || p.version.is_none_or(|n| n > version)); }
             }
@@ -767,8 +775,9 @@ impl App {
         });
     }
     /// Las ventanas de color y de temas salen en el mismo sitio: solo una a la vez.
-    fn open_marks(&mut self, on: bool) { self.marks.open = on; if on { self.themes.open = false; } }
-    fn open_themes(&mut self, on: bool) { self.themes.open = on; if on { self.marks.open = false; } }
+    fn open_marks(&mut self, on: bool) { self.marks.open = on; if on { self.themes.open = false; self.cursors.open = false; } }
+    fn open_themes(&mut self, on: bool) { self.themes.open = on; if on { self.marks.open = false; self.cursors.open = false; } }
+    fn open_cursors(&mut self) { self.cursors.open = true; self.themes.open = false; self.marks.open = false; }
     fn set_tool(&mut self, t: Tool) {
         self.commit_edit();
         self.eraser = false;
@@ -842,7 +851,7 @@ impl App {
         if self.dialog.is_some() { return; }
         // Solo cuentan los campos de texto: Ctrl+Tab hace que egui enfoque botones.
         let fields = ["page_field", "zoom_field", "find_field", "edit_box"].map(Id::new);
-        let hex = [theme::hex_id(), marks::hex_id()];
+        let hex = [theme::hex_id(), marks::hex_id(), cursor::hex_id()];
         let focus = ctx.memory(|m| m.focused());
         let typing = focus.is_some_and(|f| fields.contains(&f) || hex.contains(&f));
         if let (Some(f), false) = (focus, typing) { ctx.memory_mut(|m| m.surrender_focus(f)); }
@@ -876,6 +885,7 @@ impl App {
             }
         }
         if key == Key::Escape && self.marks.open { self.marks.open = false; return; }
+        if key == Key::Escape && self.cursors.open { self.cursors.open = false; return; }
         if key == Key::Escape && self.themes.open { self.themes.open = false; return; }
         if self.view.is_none() { return; }
         let page_h = self.vp.height() - 40.0;
@@ -1103,7 +1113,8 @@ impl App {
         egui::popup::popup_above_or_below_widget(ui, pop, more, egui::AboveOrBelow::Below, egui::PopupCloseBehavior::CloseOnClick, |ui| {
             ui.set_min_width(250.0);
             ui.spacing_mut().item_spacing.y = 0.0;
-            for (i, (s, k, on)) in [("Open…", "Ctrl+O", false), ("Save as…", "Ctrl+Shift+S", false), ("", "", false), ("Two-page view", "", two), ("Show annotations", "", ann), ("", "", false), ("Full screen", "F", false), ("Hide toolbar", "D", hidden), ("Themes…", "", false), ("Highlight color…", "", false), ("Document properties", "", false)].iter().enumerate() {
+            for (i, (s, k, on)) in [("Open…", "Ctrl+O", false), ("Save as…", "Ctrl+Shift+S", false), ("", "", false), ("Two-page view", "", two), ("Show annotations", "", ann), ("", "", false), ("Full screen", "F", false), ("Hide toolbar", "D", hidden), ("Themes…", "", false), ("Highlight color…", "", false), ("Text cursor color…", "", false), ("Document properties", "", false)].iter().enumerate() {
+                if i == 11 && !cursor::AVAILABLE { continue; }
                 if s.is_empty() { ui.separator(); continue; }
                 let (r, resp) = ui.allocate_exact_size(vec2(250.0, 32.0), Sense::click());
                 if resp.hovered() { ui.painter().rect_filled(r, 4.0, theme::hover(20)); }
@@ -1125,7 +1136,8 @@ impl App {
             8 => self.toggle_bar(),
             9 => self.open_themes(true),
             10 => self.open_marks(true),
-            11 => self.dialog = Some(Dialog::Props),
+            11 => self.open_cursors(),
+            12 => self.dialog = Some(Dialog::Props),
             _ => {}
         }
     }
@@ -1597,6 +1609,13 @@ impl App {
         let Some(pos) = pos else { return };
         let free = resp.contains_pointer() && self.dialog.is_none() && !self.blockers.iter().any(|b| b.contains(pos));
         let here = locate(v, pos, true);
+        if free || v.edit.is_some() {
+            let c = (pos - vp.min + off).to_pos2();
+            self.on_light = l.rects.iter().position(|r| r.contains(c)).map_or(theme::light(theme::bg()), |i| {
+                let uv = ((c - l.rects[i].min) / l.rects[i].size()).to_pos2();
+                v.full.get(&i).filter(|t| t.rot == v.rot).and_then(|t| t.light.as_ref()).is_none_or(|t| t.at(uv))
+            });
+        }
         let over_text = here.is_some_and(|(i, p)| v.text.get(&i).is_some_and(|t| t.over_text(p)));
         let link = here.and_then(|(i, p)| v.text.get(&i)?.links.iter().find(|k| k.0.expand(2.5).contains(p)).map(|k| k.1.clone()));
         let zoomed = if present { l.content.x > vp.width() + 1.0 || l.content.y > vp.height() + 1.0 } else { v.zoom > v.base_zoom + 0.001 || l.content.x > vp.width() + 1.0 };
@@ -1826,6 +1845,7 @@ impl eframe::App for App {
         #[cfg(feature = "uitest")]
         crate::script::Script::shots(ctx);
         self.replies(ctx);
+        self.on_light = theme::light(theme::field());
         if ctx.input(|i| i.viewport().close_requested()) && !self.quit {
             self.commit_edit();
             if (0..self.tabs.len()).any(|i| self.tab_view(i).is_some_and(|v| v.dirty)) {
@@ -1854,13 +1874,15 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(none).show(ctx, |ui| self.canvas(ui, ctx, &mut wants));
         if !self.present && !docked { self.peek_bar(ctx); }
         self.dialogs(ctx);
-        if !self.present { let y = self.vp.top() + 12.0; self.themes.ui(ctx, y); if self.view.is_some() { self.marks.ui(ctx, y); } }
+        if !self.present { let y = self.vp.top() + 12.0; self.themes.ui(ctx, y); if self.view.is_some() { self.marks.ui(ctx, y); self.cursors.ui(ctx, y); } }
         self.toast_ui(ctx);
         wants.extend(low); // las miniaturas, al final
         self.eng.want(wants);
 
         let t = self.view.as_ref().map_or("visorPdf".to_string(), |v| format!("{}{} - visorPdf", if v.dirty { "● " } else { "" }, v.path.file_name().unwrap_or_default().to_string_lossy()));
         if t != self.win_title { ctx.send_viewport_cmd(ViewportCommand::Title(t.clone())); self.win_title = t; }
+        #[cfg(any(windows, target_os = "macos"))]
+        cursor::show(self.hwnd, ctx.output(|o| o.cursor_icon) == CursorIcon::Text, self.cursors.color(self.on_light));
         crate::wait_screen();
     }
 }

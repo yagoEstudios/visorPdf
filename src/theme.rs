@@ -34,7 +34,7 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
-fn light(c: Color32) -> bool { c.r() as f32 * 0.299 + c.g() as f32 * 0.587 + c.b() as f32 * 0.114 > 140.0 }
+pub fn light(c: Color32) -> bool { c.r() as f32 * 0.299 + c.g() as f32 * 0.587 + c.b() as f32 * 0.114 > 140.0 }
 
 fn now() -> Theme { NOW.with(|t| t.get()) }
 pub fn bar() -> Color32 { now().bar }

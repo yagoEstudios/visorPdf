@@ -46,6 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/yagoEstudios/visorPdf/main/install.
 - Search that ignores case and accents
 - Password-protected PDFs, which stay protected when you save
 - Color themes
+- Text cursor in the color you choose, or black over light and white over dark (Windows and macOS)
 - No CPU use while you read
 
 Forms are displayed but cannot be filled in.

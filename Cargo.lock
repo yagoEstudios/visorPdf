@@ -3246,7 +3246,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "visorpdf"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ashpd",
  "block2 0.6.2",
@@ -3255,6 +3255,7 @@ dependencies = [
  "image",
  "libloading",
  "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "pollster",
  "raw-window-handle",
