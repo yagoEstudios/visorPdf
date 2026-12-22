@@ -96,7 +96,7 @@ struct Tab { id: u64, path: PathBuf, eng: Engine, view: Option<View> }
 
 #[derive(Clone, Copy, PartialEq)]
 enum After { Quit, CloseTab }
-enum Dialog { Unsaved(After), Conflict, Password { path: PathBuf, text: String, retry: bool }, Props, Failed(String) }
+enum Dialog { Unsaved(After), Conflict, Reload, Password { path: PathBuf, text: String, retry: bool }, Props, Failed(String) }
 enum Msg { Open(Vec<PathBuf>), SaveAs(u64, PathBuf), Print(u64, crate::print::Job), Closed }
 
 pub struct App {
@@ -602,6 +602,8 @@ impl App {
         while let Ok(r) = self.eng.rx.try_recv() {
             match r {
                 Reply::Opened(o) => self.opened(o),
+                Reply::Reloaded(o) => self.reloaded(o),
+                Reply::ReloadConflict => self.dialog = Some(Dialog::Reload),
                 Reply::NeedPassword { path, retry } => { self.dialog = Some(Dialog::Password { path, text: String::new(), retry }); return; }
                 Reply::OpenFailed(e) => {
                     let name = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.path.file_name()).unwrap_or_default().to_string_lossy().into_owned();
@@ -668,6 +670,22 @@ impl App {
             full: HashMap::new(), patch: HashMap::new(), thumbs: HashMap::new(), text: HashMap::new(), versions: HashMap::new(), pending: vec![],
             sel: None, dirty: false, undo: false, redo: false, edit: None, find: Find::default(), back: vec![], discard: false,
         });
+    }
+
+    /// Documento releido del disco: se sigue en el mismo sitio y con la misma vista.
+    fn reloaded(&mut self, o: Opened) {
+        let old = self.view.take();
+        self.opened(o);
+        self.drag = None;
+        self.auto = None;
+        if let (Some(v), Some(old)) = (self.view.as_mut(), old) {
+            if v.outline.len() == old.outline.len() { v.closed = old.closed; }
+            (v.zoom, v.fit, v.rot, v.two_up, v.annots) = (old.zoom, old.fit, old.rot, old.two_up, old.annots);
+            (v.offset, v.started, v.back) = (old.offset, old.started, old.back);
+            v.current = old.current.min(v.sizes.len() - 1);
+            v.find.id = old.find.id + 1;
+        }
+        self.say("Reloaded", false);
     }
 
     // --- navegacion ------------------------------------------------------
@@ -861,7 +879,7 @@ impl App {
                 Event::Copy if !typing => self.copy(),
                 Event::Paste(t) if !typing && !t.trim().is_empty() => self.paste(t, ctx),
                 // Dejar pulsada una tecla que alterna algo no debe hacerlo parpadear.
-                Event::Key { key: Key::D | Key::S | Key::F | Key::F11 | Key::F5, pressed: true, repeat: true, .. } => {}
+                Event::Key { key: Key::D | Key::S | Key::F | Key::R | Key::F11 | Key::F5, pressed: true, repeat: true, .. } => {}
                 Event::Key { key, pressed: true, modifiers: m, .. } => self.key(key, (m.ctrl || m.command) && !m.alt, m.shift, m.alt && !m.ctrl && !m.command, typing, ctx),
                 _ => {}
             }
@@ -920,6 +938,7 @@ impl App {
             Key::F3 => return self.find_step(shift),
             Key::F11 | Key::F5 => return self.set_present(!self.present, ctx),
             Key::F if !typing && !alt => return self.set_present(!self.present, ctx),
+            Key::R if !typing && !alt => { self.commit_edit(); return self.eng.send(Cmd::Reload { force: false }); }
             Key::Escape => {
                 if v.edit.is_some() { self.commit_edit(); }
                 else if v.find.open { v.find = Find { id: v.find.id + 1, ..Default::default() }; }
@@ -1751,6 +1770,11 @@ impl App {
                     ui.label("Another program has modified it since you opened it. If you save, that version will be lost.");
                     buttons(ui, &[("Overwrite", 1), ("Cancel", 0)], &mut act);
                 }
+                Dialog::Reload => {
+                    ui.heading("Reload and lose your changes?");
+                    ui.label(format!("You have changed “{name}” without saving. If you reload it, your changes will be lost."));
+                    buttons(ui, &[("Reload", 1), ("Cancel", 0)], &mut act);
+                }
                 Dialog::Password { path, text, retry } => {
                     ui.heading("This PDF is protected");
                     ui.label(format!("{} “{}”.", if *retry { "Wrong password. Try again for" } else { "Enter the password to open" }, path.file_name().unwrap_or_default().to_string_lossy()));
@@ -1793,6 +1817,7 @@ impl App {
                     return;
                 }
                 (1, Dialog::Conflict) => self.save(true),
+                (1, Dialog::Reload) => self.eng.send(Cmd::Reload { force: true }),
                 (1, Dialog::Password { path, text, .. }) => { let (p, t) = (path.clone(), std::mem::take(text)); self.eng.send(Cmd::Open { path: p, password: Some(t) }); }
                 (_, Dialog::Conflict | Dialog::Unsaved(_)) => self.cancel_quit(),
                 (_, Dialog::Password { .. }) => self.remove_tab(self.active),

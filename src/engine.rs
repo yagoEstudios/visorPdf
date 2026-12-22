@@ -19,6 +19,8 @@ pub enum Want {
 
 pub enum Cmd {
     Open { path: PathBuf, password: Option<String> },
+    /// Vuelve a leer el archivo del disco. Con cambios sin guardar, solo si `force`.
+    Reload { force: bool },
     Copy((usize, usize), (usize, usize)),
     Search { id: u64, query: String },
     Goto { page: usize, x: Option<f32>, y: Option<f32> },
@@ -36,6 +38,8 @@ pub struct Opened { pub path: PathBuf, pub sizes: Vec<Vec2>, pub outline: Vec<Ou
 
 pub enum Reply {
     Opened(Opened),
+    Reloaded(Opened),
+    ReloadConflict,
     NeedPassword { path: PathBuf, retry: bool },
     OpenFailed(String),
     Image { want: Want, img: ColorImage },
@@ -171,34 +175,54 @@ impl Worker {
             .map_err(|e| OpenError::Other(format!("Could not read the file: {e}")))
             .and_then(|b| Doc::open(b, password.as_deref()));
         match res {
-            Ok(d) => {
-                let mut props = vec![
-                    ("Name", path.file_name().unwrap_or_default().to_string_lossy().into_owned()),
-                    ("Folder", path.parent().map(|p| p.display().to_string()).unwrap_or_default()),
-                    ("Size", size_text(st.map_or(0, |s| s.0))),
-                ];
-                for (k, t) in [("Title", "Title"), ("Author", "Author"), ("Subject", "Subject"), ("Keywords", "Keywords"), ("Created", "CreationDate"), ("Modified", "ModDate"), ("Application", "Creator"), ("Producer", "Producer")] {
-                    let v = d.meta(t);
-                    let v = if t.ends_with("Date") { pdf_date(&v) } else { v };
-                    props.push((k, if v.trim().is_empty() { "-".into() } else { v }));
-                }
-                props.push(("PDF version", d.pdf_version()));
-                props.push(("Pages", d.sizes.len().to_string()));
-                if let Some(s) = d.sizes.first() { props.push(("Page size", format!("{:.0} × {:.0} mm", s.x * 25.4 / 72.0, s.y * 25.4 / 72.0))); }
-                let o = Opened { sizes: d.sizes.clone(), outline: d.outline(), title: d.meta("Title").trim().to_string(), props, path: path.clone() };
-                self.doc = Some(d);
-                self.path = path;
-                self.stamp = st;
-                self.reply(Reply::Opened(o));
-            }
+            Ok(d) => { let o = self.loaded(d, path, st); self.reply(Reply::Opened(o)); }
             Err(OpenError::Password) => self.reply(Reply::NeedPassword { path, retry: password.is_some() }),
             Err(OpenError::Other(m)) => self.reply(Reply::OpenFailed(m)),
         }
     }
 
+    /// Si no se puede leer (p. ej. a medio escribir), se queda el documento que habia.
+    fn reload(&mut self, force: bool) {
+        let Some(old) = &self.doc else { return };
+        if old.dirty() && !force { return self.reply(Reply::ReloadConflict); }
+        let password = old.password.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let st = stamp(&self.path);
+        let res = std::fs::read(&self.path).map_err(|e| e.to_string()).and_then(|b| Doc::open(b, password.as_deref()).map_err(|e| match e {
+            OpenError::Password => "the password has changed".into(),
+            OpenError::Other(m) => m,
+        }));
+        match res {
+            Ok(d) if d.sizes.is_empty() => self.reply(Reply::Error("Could not reload: this PDF has no pages".into())),
+            Ok(d) => { let o = self.loaded(d, self.path.clone(), st); self.reply(Reply::Reloaded(o)); }
+            Err(e) => self.reply(Reply::Error(format!("Could not reload: {e}"))),
+        }
+    }
+
+    fn loaded(&mut self, d: Doc, path: PathBuf, st: Option<(u64, SystemTime)>) -> Opened {
+        let mut props = vec![
+            ("Name", path.file_name().unwrap_or_default().to_string_lossy().into_owned()),
+            ("Folder", path.parent().map(|p| p.display().to_string()).unwrap_or_default()),
+            ("Size", size_text(st.map_or(0, |s| s.0))),
+        ];
+        for (k, t) in [("Title", "Title"), ("Author", "Author"), ("Subject", "Subject"), ("Keywords", "Keywords"), ("Created", "CreationDate"), ("Modified", "ModDate"), ("Application", "Creator"), ("Producer", "Producer")] {
+            let v = d.meta(t);
+            let v = if t.ends_with("Date") { pdf_date(&v) } else { v };
+            props.push((k, if v.trim().is_empty() { "-".into() } else { v }));
+        }
+        props.push(("PDF version", d.pdf_version()));
+        props.push(("Pages", d.sizes.len().to_string()));
+        if let Some(s) = d.sizes.first() { props.push(("Page size", format!("{:.0} × {:.0} mm", s.x * 25.4 / 72.0, s.y * 25.4 / 72.0))); }
+        let o = Opened { sizes: d.sizes.clone(), outline: d.outline(), title: d.meta("Title").trim().to_string(), props, path: path.clone() };
+        self.doc = Some(d);
+        self.path = path;
+        self.stamp = st;
+        o
+    }
+
     fn command(&mut self, c: Cmd) {
         match c {
             Cmd::Open { path, password } => self.open(path, password),
+            Cmd::Reload { force } => self.reload(force),
             Cmd::Copy(a, b) => if let Some(d) = self.doc.as_mut() {
                 let t = d.range_text(a, b);
                 self.reply(Reply::Copied(t));

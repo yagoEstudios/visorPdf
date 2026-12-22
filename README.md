@@ -89,6 +89,7 @@ On macOS, use Cmd instead of Ctrl (except Ctrl+Tab).
 |---|---|
 | Ctrl+O, Ctrl+T | Open one or more PDFs |
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
+| R | Reload the file from disk, staying on the same page |
 | Ctrl+P | Print |
 | Ctrl+F | Find |
 | F3 / Shift+F3 | Next / previous result |

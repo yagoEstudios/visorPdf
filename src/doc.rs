@@ -196,7 +196,7 @@ pub struct Doc {
     /// Marcas borradas o deshechas: ocultas en memoria, eliminadas al guardar.
     hidden: HashSet<(usize, String)>,
     pub versions: HashMap<usize, u64>,
-    password: Option<CString>,
+    pub password: Option<CString>,
     _data: Vec<u8>, // pdfium lee de aqui mientras el documento vive
 }
 
